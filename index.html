@@ -81,7 +81,7 @@
 
     <!-- Footer Note -->
     <footer class="pt-3 border-t border-[var(--border)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs text-[var(--muted-foreground)]">
-      <span>Times in SGT · Algorithm-free, sorted chronologically.</span>
+      <span>Times in SGT · Algorithm-free · Past events auto-hide at 4am SGT.</span>
       <span id="saved-summary">0 saved locally</span>
     </footer>
   </div>
@@ -1322,6 +1322,31 @@
       render();
     }
 
+    function getSingaporeCutoffDate() {
+      // Roll over at 4:00 AM SGT so late-night parties running past midnight stay visible until 4am.
+      const shifted = new Date(Date.now() - 4 * 60 * 60 * 1000);
+      try {
+        return new Intl.DateTimeFormat("en-CA", {
+          timeZone: "Asia/Singapore",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit"
+        }).format(shifted);
+      } catch (_err) {
+        const sgt = new Date(shifted.getTime() + 8 * 60 * 60 * 1000);
+        return sgt.toISOString().slice(0, 10);
+      }
+    }
+
+    function getActiveEvents() {
+      const cutoff = getSingaporeCutoffDate();
+      return EVENTS.filter(ev => {
+        if (!ev.dateKey || ev.dateKey === "ongoing") return true;
+        if (/^\d{4}-\d{2}-\d{2}$/.test(ev.dateKey)) return ev.dateKey >= cutoff;
+        return true;
+      });
+    }
+
     function getUniqueDates(list) {
       const seen = new Map();
       const sorted = [...list].sort((a, b) => {
@@ -1342,9 +1367,9 @@
       return [...seen.values()];
     }
 
-    function filterEvents() {
+    function filterEvents(activeEvents) {
       const q = state.query.trim().toLowerCase();
-      return EVENTS.filter(ev => {
+      return activeEvents.filter(ev => {
         if (state.category === "Saved" && !savedIds.has(ev.id)) return false;
         if (state.category !== "All" && state.category !== "Saved" && ev.category !== state.category) return false;
         if (state.view === "date" && state.dateKey !== "ALL" && ev.dateKey !== state.dateKey) return false;
@@ -1376,16 +1401,16 @@
       else stripWrap.classList.add("hidden");
     }
 
-    function renderCategoryPills() {
+    function renderCategoryPills(activeEvents) {
       const container = document.getElementById("category-pills");
       const allOptions = [...CATEGORIES, "Saved"];
       container.innerHTML = allOptions.map(cat => {
         const isActive = state.category === cat;
         const count = cat === "All"
-          ? EVENTS.length
+          ? activeEvents.length
           : cat === "Saved"
-            ? savedIds.size
-            : EVENTS.filter(e => e.category === cat).length;
+            ? activeEvents.filter(e => savedIds.has(e.id)).length
+            : activeEvents.filter(e => e.category === cat).length;
         const dot = CAT_COLORS[cat]
           ? `<span class="inline-block w-2 h-2 rounded-full shrink-0" style="background:${CAT_COLORS[cat]}"></span>`
           : "";
@@ -1410,14 +1435,17 @@
       });
     }
 
-    function renderDatePills() {
+    function renderDatePills(activeEvents) {
       if (state.view !== "date") return;
-      const baseList = EVENTS.filter(ev => {
+      const baseList = activeEvents.filter(ev => {
         if (state.category === "Saved") return savedIds.has(ev.id);
         if (state.category !== "All") return ev.category === state.category;
         return true;
       });
       const dates = getUniqueDates(baseList);
+      if (state.dateKey !== "ALL" && !dates.some(d => d.key === state.dateKey)) {
+        state.dateKey = "ALL";
+      }
       const container = document.getElementById("date-pills");
 
       const allPill = `
@@ -1531,17 +1559,19 @@
     }
 
     function render() {
+      const activeEvents = getActiveEvents();
       renderViewToggle();
-      renderCategoryPills();
-      renderDatePills();
+      renderCategoryPills(activeEvents);
+      renderDatePills(activeEvents);
 
-      const filtered = filterEvents();
+      const filtered = filterEvents(activeEvents);
       const root = document.getElementById("tracker-root");
+      const activeSavedCount = activeEvents.filter(e => savedIds.has(e.id)).length;
 
       document.getElementById("subtitle").textContent =
-        `Chronological Singapore tracker · showing ${filtered.length} of ${EVENTS.length} upcoming drops`;
+        `Chronological Singapore tracker · showing ${filtered.length} of ${activeEvents.length} upcoming drops`;
       document.getElementById("saved-summary").textContent =
-        `${savedIds.size} saved locally`;
+        `${activeSavedCount} saved locally`;
 
       if (filtered.length === 0) {
         root.innerHTML = `
